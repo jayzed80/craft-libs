@@ -3441,6 +3441,33 @@ fn page_background_picture_round_trips() {
     assert!(rt(&r).settings.page_picture.is_some());
 }
 
+/// storytold/wordcraft#7281: a tiled page picture keeps its tile size, origin and position
+/// (`v:fill/@size`, `@origin`, `@position`) through a no-edit save.
+#[test]
+fn page_background_tile_size_and_position_survive_a_save() {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 150, 100, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut d = Document::new();
+    d.media.insert("paper.png".into(), Arc::new(png));
+    d.settings.page_picture = Some(craft_wordmodel::PagePicture { media: "paper.png".into(), fill_type: "tile".into(), ..Default::default() });
+    let document_xml = |bytes: &[u8]| {
+        let mut pkg = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut pkg.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+        xml
+    };
+    let saved = craft_docx::write(&d).unwrap();
+    let tiled = document_xml(&saved).replace("<v:fill ", r#"<v:fill size="48pt,24pt" origin="0.25,0.25" position="0.1,0.1" "#);
+    let input = replace_part(&saved, "word/document.xml", tiled.as_bytes());
+    let out = document_xml(&craft_docx::write(&craft_docx::read(&input).unwrap()).unwrap());
+    let fill = out.split("<v:fill ").nth(1).and_then(|s| s.split("/>").next()).expect("a v:fill");
+    for attr in [r#"type="tile""#, r#"size="48pt,24pt""#, r#"origin="0.25,0.25""#, r#"position="0.1,0.1""#] {
+        assert!(fill.contains(attr), "{attr} missing from <v:fill {fill}/>");
+    }
+}
+
 /// #2601: Drop Cap Options — a dropped cap with its lines, distance from the text and font, and
 /// one in the margin, survive a save: `w:framePr w:dropCap="drop|margin" w:lines w:hSpace` on the
 /// letter's own paragraph, the font on the letter's run (ECMA-376 §17.3.1.11). The text after the
